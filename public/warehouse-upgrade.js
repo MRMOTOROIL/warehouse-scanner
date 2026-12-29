@@ -432,6 +432,7 @@
   // 接管既有函式，但不改動託運單或商品本身的掃描規則。
   const oldClearBatch = clearBatch;
   clearBatch = function (showMessage = true) {
+    if (showMessage && (busy || warningOpen || taskMode === 'lookup')) return false;
     if (showMessage) {
       if (!currentOrders.length) {
         setStatus('waiting', '目前沒有待清除的託運單', '請先掃描託運單');
@@ -509,7 +510,11 @@
         scannedQty: Number(scannedItems[name] || 0)
       };
     });
-    if (!items.length) return;
+    if (!trackingNumbers.length) return;
+    // 全為箱裝的批次也要在 H 欄留下完成紀錄，供日後辨識重複託運單。
+    if (!items.length) items.push({
+      shippingName:'箱裝商品（不需逐件掃描）', productCode:'', requiredQty:0, scannedQty:0
+    });
     try {
       const result = await apiCall('logBatchCompletion', {
         trackingNumbers, rawProductTexts, items,
@@ -563,7 +568,14 @@
     `;
     document.head.appendChild(style);
     bottomButtons.style.gridTemplateColumns = 'minmax(0,.65fr) minmax(0,.65fr) minmax(0,1.85fr) minmax(0,.9fr)';
-    document.body.style.paddingBottom = '90px';
+    // 高度依兩列底部操作鈕及安全區域自動調整，避免遮住商品清單。
+    const bottomBar = document.querySelector('.bottom-bar');
+    const updateBottomSpace = () => {
+      document.body.style.paddingBottom = Math.ceil(bottomBar.getBoundingClientRect().height + 12) + 'px';
+    };
+    updateBottomSpace();
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(updateBottomSpace).observe(bottomBar);
+    window.addEventListener('resize', updateBottomSpace);
   }
 
   operatorDialog = makeDialog('warehouseOperatorDialog', '選擇操作人員');
@@ -580,3 +592,4 @@
     void loadOperators(); // 非同步更新 Google Sheets；不阻擋手機操作
   })();
 })();
+
