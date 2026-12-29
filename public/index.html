@@ -14,13 +14,14 @@
 
     name="viewport"
 
-    content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    content="width=device-width, initial-scale=1, viewport-fit=cover"
 
   >
 
 
 
   <title>樵玟出貨掃碼</title>
+  <!-- Vercel 正式版 2026-12-29：商品反查、警示鎖定、音效測試、大字。保留 /api/scan 及 warehouse-upgrade.js。 -->
 
 
 
@@ -685,6 +686,51 @@
 
     }
 
+
+    /* 2026-12-29 手機大字與反查 */
+    [hidden] { display: none !important; }
+    body { font-size: 18px; }
+    .app { min-width: 0; }
+    .card { padding: 13px; }
+    .status-title { font-size: clamp(30px, 8vw, 38px); overflow-wrap: anywhere; }
+    .status-message { font-size: 22px; line-height: 1.4; }
+    .section-title { font-size: 23px; overflow-wrap: anywhere; }
+    .empty, .ignored, .order-row, .history-row { font-size: 18px; }
+    .learning-title { font-size: 26px; }
+    .learning-line { font-size: 21px; }
+    .btn { min-height: 58px; font-size: 20px; }
+    .mode-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .task-mode { border: 2px solid #d6dbe0; background: #fff; color: #30343b; min-width: 0; padding: 12px 5px; }
+    .task-mode.active { border-color: #1a73e8; background: #e8f0fe; color: #174ea6; }
+    .sound-test { width: 100%; min-height: 52px; }
+    .sound-note { color: #555e68; margin-top: 8px; font-size: 16px; line-height: 1.4; text-align: center; }
+    .item-table th { font-size: 20px; padding: 12px 5px; }
+    .item-table td { font-size: 26px; padding: 13px 5px; }
+    .item-table th:first-child, .item-table td:first-child { width: 50%; }
+    .item-table th:nth-child(2), .item-table td:nth-child(2) { width: 20%; }
+    .item-table th:nth-child(3), .item-table td:nth-child(3) { width: 30%; }
+    .table-product-name { font-size: 26px; overflow-wrap: anywhere; }
+    .table-scanned { font-size: 28px; }
+    .table-check { font-size: 22px; margin-left: 2px; }
+    .lookup-result { border: 2px solid #15803d; background: #e8f7ee; }
+    .lookup-name { font-size: clamp(26px, 7vw, 36px); font-weight: 900; color: #155e32; overflow-wrap: anywhere; line-height: 1.35; margin: 10px 0; }
+    .lookup-code { font-size: 19px; overflow-wrap: anywhere; color: #434951; }
+    .lookup-note { font-size: 18px; color: #752f12; margin-top: 8px; }
+    .warning-overlay { position: fixed; inset: 0; z-index: 100100; background: rgba(127,0,0,.94); display: flex; align-items: center; justify-content: center; padding: 14px; }
+    .warning-dialog { background: white; color: #a61818; width: min(100%, 570px); max-height: 90vh; max-height: 90dvh; overflow: auto; border: 5px solid #ff5751; border-radius: 22px; padding: 22px 17px; text-align: center; box-shadow: 0 16px 60px #0007; }
+    .warning-icon { font-size: 64px; line-height: 1; }
+    .warning-title { font-size: clamp(30px,8vw,44px); line-height: 1.2; font-weight: 900; margin: 12px 0; overflow-wrap: anywhere; }
+    .warning-message { font-size: 24px; line-height: 1.4; font-weight: 800; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .warning-hint { font-size: 19px; color: #424242; margin: 16px 0; }
+    .warning-close { width: 100%; min-height: 72px; background: #b91c1c; color: #fff; border-radius: 14px; font-size: 28px; font-weight: 900; }
+    body.warning-open { overflow: hidden; }
+    @media (max-width: 360px) {
+      .item-table td { font-size: 23px; }
+      .table-product-name { font-size: 23px; }
+      .table-scanned { font-size: 24px; }
+      .item-table th { font-size: 18px; }
+      .mode-buttons .btn { font-size: 18px; }
+    }
   </style>
 
 </head>
@@ -696,6 +742,14 @@
 
 
 <div class="app">
+  <div class="card">
+    <div class="mode-buttons">
+      <button type="button" id="shippingModeBtn" class="btn task-mode active" aria-pressed="true" onclick="selectTaskMode('shipping')">出貨掃碼</button>
+      <button type="button" id="lookupModeBtn" class="btn task-mode" aria-pressed="false" onclick="selectTaskMode('lookup')">商品反查</button>
+    </div>
+    <button type="button" class="btn btn-blue sound-test" onclick="testErrorSound()">🔊 測試警示音</button>
+    <div id="soundNote" class="sound-note">請調高手機媒體音量，確認能聽到警示音。</div>
+  </div>
 
 
 
@@ -706,6 +760,13 @@
     <div id="statusMessage" class="status-message">掃描託運單 → 掃描商品</div>
   </div>
 
+  <div id="lookupResult" class="card lookup-result" hidden>
+    <div class="section-title">出貨名稱</div>
+    <div id="lookupNames"></div>
+    <div class="lookup-code" id="lookupCode"></div>
+    <div class="lookup-note" id="lookupNote"></div>
+  </div>
+  <div id="shippingPanel">
   <div class="card">
     <div class="section-title">託運單號 <span id="trackingNumberInline"></span></div>
     <div id="ordersArea"><div class="empty">尚未掃描</div></div>
@@ -806,6 +867,9 @@
 
 
 
+  </div><!-- shippingPanel -->
+</div><!-- app -->
+
 <!-- 固定底部 -->
 
 
@@ -822,6 +886,7 @@
 
       class="btn btn-red"
 
+      id="clearBatchBtn"
       onclick="clearBatch(true)"
 
     >
@@ -855,6 +920,16 @@
 
 
 
+
+<div id="warningOverlay" class="warning-overlay" hidden>
+  <div role="alertdialog" aria-modal="true" aria-labelledby="warningTitle" aria-describedby="warningMessage" class="warning-dialog" id="warningDialog" tabindex="-1">
+    <div class="warning-icon" aria-hidden="true">⚠</div>
+    <div id="warningTitle" class="warning-title">掃描錯誤</div>
+    <div id="warningMessage" class="warning-message"></div>
+    <div class="warning-hint">掃描已暫停，請確認錯誤後手動關閉。</div>
+    <button type="button" class="warning-close" id="warningCloseBtn" onclick="closeError()">關閉</button>
+  </div>
+</div>
 
 <script>
 
@@ -908,9 +983,9 @@ let products = [];
 let lastBarcodeMapRefresh = 0;
 const BARCODE_CACHE_MS = 5 * 60 * 1000;
 
-let barcodeMap = {};
+let barcodeMap = Object.create(null);
 
-let shippingNameMap = {};
+let shippingNameMap = Object.create(null);
 
 
 
@@ -927,6 +1002,11 @@ let historyData = [];
 
 
 let busy = false;
+let taskMode = 'shipping';
+let warningOpen = false;
+let warningTimer = null;
+let resetPhysicalScanner = () => {};
+let barcodeMapReady = false;
 
 
 
@@ -951,8 +1031,106 @@ let batchCompleted = false;
 let scannerBuffer = '';
 let scannerBufferTimer = null;
 
+function clearScannerBuffers() {
+  scannerBuffer = '';
+  clearTimeout(scannerBufferTimer);
+  scannerBufferTimer = null;
+  resetPhysicalScanner();
+}
+
+function otherDialogOpen() {
+  return ['warehouseOperatorDialog', 'warehouseHistoryDialog'].some(id =>
+    document.getElementById(id)?.style.display === 'flex');
+}
+
+function scanPrompt() {
+  if (taskMode === 'lookup') return '請直接掃描商品條碼';
+  if (learningMode) return '請確認新品條碼';
+  if (currentOrders.length && !batchCompleted) return '請繼續掃描商品';
+  return '請掃描託運單';
+}
+
+async function selectTaskMode(mode) {
+  if (warningOpen || busy || otherDialogOpen() || mode === taskMode) return;
+  if (learningMode) {
+    showError('新品學習尚未完成', '請先確認建立或取消新品學習，再切換作業模式。');
+    return;
+  }
+  clearScannerBuffers();
+  taskMode = mode;
+  for (const [id,active] of [['shippingModeBtn',mode === 'shipping'],['lookupModeBtn',mode === 'lookup']]) {
+    const btn = document.getElementById(id);
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  document.getElementById('shippingPanel').hidden = mode === 'lookup';
+  document.getElementById('lookupResult').hidden = true;
+  document.getElementById('clearBatchBtn').disabled = mode === 'lookup';
+  if (mode === 'lookup') {
+    busy = true;
+    try {
+      const result = await reloadBarcodeMap();
+      if (result?.ok && !warningOpen) setStatus('waiting','商品反查', scanPrompt());
+    } catch(error) {
+      if (!warningOpen) showError('商品資料載入失敗', error.message || String(error));
+    } finally { busy = false; }
+  } else {
+    setStatus('waiting','出貨掃碼', scanPrompt());
+  }
+}
+
+async function lookupProductBarcode(barcode) {
+  if (warningOpen || busy) return;
+  const resultCard = document.getElementById('lookupResult');
+  resultCard.hidden = true;
+  busy = true;
+  try {
+    const result = await reloadBarcodeMap();
+    if (!result?.ok || warningOpen) return;
+    const matches = products.filter(p => normalizeBarcode(p.barcode) === barcode);
+    const names = [...new Set(matches.map(p => String(p.shippingName || '').trim()).filter(Boolean))];
+    if (!names.length) {
+      showError('找不到商品條碼', barcode + ' 尚未建立商品對照。');
+      return;
+    }
+    const area = document.getElementById('lookupNames');
+    area.replaceChildren();
+    for (const name of names) {
+      const div = document.createElement('div');
+      div.className = 'lookup-name';
+      div.textContent = name;
+      area.appendChild(div);
+    }
+    document.getElementById('lookupCode').textContent = '商品條碼：' + barcode;
+    document.getElementById('lookupNote').textContent = names.length > 1
+      ? '同一條碼對應多個出貨名稱，請人工核對。' : '';
+    resultCard.hidden = false;
+    setStatus('success', '查詢成功', names.length === 1 ? '已找到出貨名稱' : '找到 ' + names.length + ' 個出貨名稱');
+  } catch(error) {
+    if (!warningOpen) showError('查詢失敗', error.message || String(error));
+  } finally { busy = false; }
+}
+
+// 優先攔截掃碼槍輸入，避免 Enter 或 Escape 意外關閉警示視窗。
+document.addEventListener('keydown', event => {
+  if (!warningOpen) return;
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    document.getElementById('warningCloseBtn').focus();
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (event.key === ' ' && document.activeElement === document.getElementById('warningCloseBtn')) {
+    event.stopImmediatePropagation();
+    return;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+
 document.addEventListener('keydown', function(event) {
 
+  if (warningOpen || busy || otherDialogOpen()) { clearScannerBuffers(); return; }
   if (event.ctrlKey || event.altKey || event.metaKey) return;
 
   if (event.key === 'Enter') {
@@ -1006,7 +1184,12 @@ function handleScan(rawValue, source = 'scanner') {
 
   const value = normalizeBarcode(rawValue);
 
-  if (!value || busy) return;
+  if (!value || busy || warningOpen || otherDialogOpen()) return;
+
+  if (taskMode === 'lookup') {
+    void lookupProductBarcode(value);
+    return;
+  }
 
   /* 託運單與商品分開驗證：託運單接受12碼數字、15碼數字、TW加13碼英數字；商品允許英數與連字號。 */
   /* 不在此處全域限制純數字，避免攔截英數混合的商品條碼。 */
@@ -1022,7 +1205,6 @@ function handleScan(rawValue, source = 'scanner') {
   */
   if (batchCompleted) {
     if (/^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(value)) {
-      clearBatch(false);
       lookupTracking(value);
     } else {
       showError(
@@ -1082,217 +1264,24 @@ showError(
 
 
 
-async function lookupTracking(
-
-  trackingNumber
-
-) {
-
-
-
-  /*
-
-    前端再次保險：
-
-    託運單須為12碼數字、15碼數字或TW加13碼英數字
-
-  */
-
-  if (
-
-    !/^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(
-
-      trackingNumber
-
-    )
-
-  ) {
-
-
-
-    return;
-
-
-
-  }
-
-
-
-
-
-  if (batchCompleted) {
-
-
-
-    clearBatch(false);
-
-
-
-  }
-
-
-
-
-
+async function lookupTracking(trackingNumber) {
+  if (busy || warningOpen || !/^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(trackingNumber)) return;
   busy = true;
-
-
-
-
-
-  setStatus(
-
-    'waiting',
-
-    '查詢託運單',
-
-    trackingNumber
-
-  );
-
-
-
-
-
+  setStatus('waiting','查詢託運單',trackingNumber);
   try {
-
-
-
-    /*
-
-      注意：
-
-
-
-      Apps Script API 名稱是
-
-      lookupTrackingNumber
-
-
-
-      參數名稱也是
-
-      trackingNumber
-
-    */
-
-    const result =
-
-      await apiCall(
-
-        'lookupTrackingNumber',
-
-        {
-
-          trackingNumber:
-
-            trackingNumber
-
-        }
-
-      );
-
-
-
-
-
-    busy = false;
-
-
-
-
-
-    if (!result.ok) {
-
-
-
-      showError(
-
-        '找不到託運單',
-
-        result.message ||
-
-        trackingNumber
-
-      );
-
-
-
-
-
-      addHistory(
-
-        trackingNumber,
-
-        '❌ ' +
-
-        (
-
-          result.message ||
-
-          '找不到託運單'
-
-        ),
-
-        'error'
-
-      );
-
-
-
-
-
+    const result = await apiCall('lookupTrackingNumber', {trackingNumber});
+    if (!result?.ok) {
+      showError('找不到託運單', result?.message || trackingNumber);
+      addHistory(trackingNumber, '❌ ' + (result?.message || '找不到託運單'), 'error');
       return;
-
-
-
     }
-
-
-
-
-
-    /* 每次查到託運單後重新讀取商品條碼對照，避免使用舊的商品建檔資料。 */
-    await reloadBarcodeMap();
-
-    addTrackingResult(
-
-      result
-
-    );
-
-
-
-  }
-
-
-
-  catch (error) {
-
-
-
-    busy = false;
-
-
-
-
-
-    showError(
-
-      '查詢失敗',
-
-      error.message ||
-
-      String(error)
-
-    );
-
-
-
-  }
-
-
-
+    const mapResult = await reloadBarcodeMap();
+    if (!mapResult?.ok || warningOpen) return;
+    if (batchCompleted) clearBatch(false);
+    addTrackingResult(result);
+  } catch(error) {
+    if (!warningOpen) showError('查詢失敗',error.message || String(error));
+  } finally { busy = false; clearScannerBuffers(); }
 }
 
 
@@ -1682,6 +1671,12 @@ function handleKnownProductScan(
 
 
 
+
+  const mappedNames = [...new Set(products.filter(p => normalizeBarcode(p.barcode) === barcode).map(p => normalizeProductName(p.shippingName)).filter(Boolean))];
+  if (mappedNames.length > 1) {
+    showError('商品條碼對應多筆', '請核對商品條碼對照：' + mappedNames.join(' / '));
+    return;
+  }
 
   const product =
 
@@ -2119,6 +2114,7 @@ function handleLearningBarcode(
 
 async function confirmLearning() {
 
+  if (warningOpen || busy) return;
   if (
     !pendingLearningName ||
     !pendingLearningBarcode
@@ -2144,8 +2140,6 @@ async function confirmLearning() {
       }
     );
 
-    busy = false;
-
     if (!result.ok) {
 
       showError(
@@ -2166,15 +2160,10 @@ async function confirmLearning() {
       'info'
     );
 
-    await reloadBarcodeMap(null, true);
-
-    if (
-      barcodeMap[learnedBarcode]
-    ) {
-      handleKnownProductScan(
-        learnedBarcode
-      );
-    }
+    const mapResult = await reloadBarcodeMap(null, true);
+    if (!mapResult?.ok || warningOpen) return;
+    if (barcodeMap[learnedBarcode]) handleKnownProductScan(learnedBarcode);
+    else showError('商品資料未更新', '請先更新今日資料再重掃，勿重複建立條碼。');
 
   }
   catch (error) {
@@ -2185,6 +2174,9 @@ async function confirmLearning() {
       '學習失敗',
       error.message || String(error)
     );
+  } finally {
+    busy = false;
+    clearScannerBuffers();
   }
 }
 
@@ -2494,13 +2486,14 @@ async function writeCompletionLog() {
    同步今日託運單與商品資料到 Supabase
 ========================================================= */
 async function syncTodayData() {
-  if (busy) return;
+  if (busy || warningOpen) return;
   busy = true;
   setStatus('waiting', '同步今日資料', '正在讀取 Google Sheets 並同步至 Supabase…');
   try {
     const result = await apiCall('syncTodayData');
     if (!result.ok) throw new Error(result.message || '同步失敗');
-    await reloadBarcodeMap(null, true);
+    const mapResult = await reloadBarcodeMap(null, true);
+    if (!mapResult?.ok || warningOpen) return;
     const c = result.counts || {};
     const message = '商品 ' + (c.barcodeProducts || 0) +
       ' 筆；樵玟 ' + (c.qiaowenRows || 0) +
@@ -2517,7 +2510,7 @@ async function syncTodayData() {
 
 
 async function reloadBarcodeMap(callback, force = false) {
-  if (!force && products.length > 0 && Date.now() - lastBarcodeMapRefresh < BARCODE_CACHE_MS) {
+  if (!force && barcodeMapReady && Date.now() - lastBarcodeMapRefresh < BARCODE_CACHE_MS) {
     if (typeof callback === 'function') callback();
     return { ok: true, products, cached: true };
   }
@@ -2549,9 +2542,10 @@ async function reloadBarcodeMap(callback, force = false) {
     products =
       result.products || [];
     lastBarcodeMapRefresh = Date.now();
+    barcodeMapReady = true;
 
-    barcodeMap = {};
-    shippingNameMap = {};
+    barcodeMap = Object.create(null);
+    shippingNameMap = Object.create(null);
 
     products.forEach(
       function(product) {
@@ -2584,8 +2578,8 @@ async function reloadBarcodeMap(callback, force = false) {
 
       setStatus(
         'waiting',
-        '樵玟出貨掃碼',
-        '掃描託運單 → 掃描商品'
+        taskMode === 'lookup' ? '商品反查' : '樵玟出貨掃碼',
+        scanPrompt()
       );
     }
 
@@ -3012,6 +3006,8 @@ function setStatus(
 
 
 
+  if (warningOpen && type !== 'error') return;
+
   const status =
 
     document.getElementById(
@@ -3068,32 +3064,44 @@ function setStatus(
 
 
 
-function showError(
+function showError(title, message) {
+  if (warningOpen) return;
+  warningOpen = true;
+  clearScannerBuffers();
+  setStatus('error', title, message);
+  document.getElementById('warningTitle').textContent = title || '掃描錯誤';
+  document.getElementById('warningMessage').textContent = message || '';
+  document.getElementById('warningOverlay').hidden = false;
+  document.body.classList.add('warning-open');
+  for (const el of document.querySelectorAll('.app,.bottom-bar,#warehouseOperatorDialog,#warehouseHistoryDialog')) el.inert = true;
+  document.getElementById('warningDialog').focus({preventScroll: true});
+  void playError();
+  vibrateWarning();
+  warningTimer = setInterval(() => {
+    if (!warningOpen) return;
+    if (errorAudio.paused || errorAudio.ended) void playError();
+    vibrateWarning();
+  }, 3000);
+}
 
-  title,
+function closeError() {
+  if (!warningOpen) return;
+  warningOpen = false;
+  clearInterval(warningTimer);
+  warningTimer = null;
+  stopErrorAudio();
+  try { navigator.vibrate?.(0); } catch(_) {}
+  document.getElementById('warningOverlay').hidden = true;
+  document.body.classList.remove('warning-open');
+  for (const el of document.querySelectorAll('.app,.bottom-bar,#warehouseOperatorDialog,#warehouseHistoryDialog')) el.inert = false;
+  clearScannerBuffers();
+  document.getElementById('warningCloseBtn').blur();
+  // 不重新掃描、不變更原批次數量。
+  setStatus('waiting', '錯誤已確認', scanPrompt());
+}
 
-  message
-
-) {
-
-
-
-  setStatus(
-
-    'error',
-
-    title,
-
-    message
-
-  );
-
-
-
-
-
-  playError();
-
+function vibrateWarning() {
+  try { navigator.vibrate?.([200,100,200,100,400]); } catch(_) {}
 }
 
 
@@ -3111,6 +3119,10 @@ function showError(
 function addHistory(value, message, type) {
   historyData.unshift({ value: value || '', message: message || '', type: type || 'info', time: new Date() });
   if (historyData.length > 100) historyData.length = 100;
+  // warehouse-upgrade.js 的出貨寫入失敗原先只記錄在歷史；現在同步顯示錯誤警示。
+  if (type === 'error' && /(?:掃碼|完成)紀錄寫入失敗/.test(String(message || ''))) {
+    showError('出貨紀錄寫入失敗', String(message) + '\n請通知管理人員確認，不要重複掃描已計數的商品。');
+  }
 }
 
 
@@ -3271,64 +3283,73 @@ errorAudio.volume = 1.0;
 let errorAudioContext = null;
 let errorAudioSource = null;
 let errorGainNode = null;
+let errorAudioGeneration = 0;
 
 function initErrorAudio() {
-  if (errorAudioContext) return;
-
-  const AudioContextClass =
-    window.AudioContext ||
-    window.webkitAudioContext;
-
-  if (!AudioContextClass) {
-    throw new Error('瀏覽器不支援 Web Audio API');
+  if (errorAudioContext) return true;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return false;
+  try {
+    errorAudioContext = new AudioContextClass();
+    errorAudioSource = errorAudioContext.createMediaElementSource(errorAudio);
+    errorGainNode = errorAudioContext.createGain();
+    errorGainNode.gain.value = 1.5;
+    errorAudioSource.connect(errorGainNode);
+    errorGainNode.connect(errorAudioContext.destination);
+    return true;
+  } catch(error) {
+    console.warn('無法使用警示音增益：', error);
+    return false;
   }
-
-  errorAudioContext = new AudioContextClass();
-
-  errorAudioSource =
-    errorAudioContext.createMediaElementSource(errorAudio);
-
-  errorGainNode =
-    errorAudioContext.createGain();
-
-  // 150% 增益（1.5 倍）
-  errorGainNode.gain.value = 1.5;
-
-  errorAudioSource.connect(errorGainNode);
-  errorGainNode.connect(errorAudioContext.destination);
 }
 
 /* 錯誤時播放 MP3 */
 async function playError() {
+  const generation = ++errorAudioGeneration;
   try {
     initErrorAudio();
-
-    if (errorAudioContext.state === 'suspended') {
+    if (errorAudioContext?.state === 'suspended') {
       await errorAudioContext.resume();
     }
-
+    if (generation !== errorAudioGeneration) return false;
     errorAudio.pause();
     errorAudio.currentTime = 0;
-
     await errorAudio.play();
-
+    if (generation !== errorAudioGeneration) return false;
+    return !errorAudio.paused;
   } catch (error) {
     console.warn('錯誤警示音播放失敗：', error);
+    return false;
   }
 }
 
+function stopErrorAudio() {
+  errorAudioGeneration++;
+  errorAudio.pause();
+  try { errorAudio.currentTime = 0; } catch(_) {}
+}
+
+function unlockErrorAudio() {
+  try {
+    if (initErrorAudio() && errorAudioContext.state === 'suspended') {
+      void errorAudioContext.resume().catch(() => {});
+    }
+  } catch(_) {}
+}
+document.addEventListener('pointerdown', unlockErrorAudio, {capture:true, passive:true});
+document.addEventListener('keydown', unlockErrorAudio, true);
+
 /* 手動啟用及測試警示音 */
 async function testErrorSound() {
-  try {
-    await playError();
-
-    if (errorAudio.paused) {
-      alert('警示音未成功播放，請檢查手機媒體音量');
-    }
-
-  } catch (error) {
-    alert('音效測試失敗：' + error.message);
-  }
+  if (warningOpen) return;
+  unlockErrorAudio();
+  const note = document.getElementById('soundNote');
+  // 直接在使用者點擊的操作中播放，確保手機瀏覽器取得音效授權。
+  note.textContent = '測試警示音中…請確認是否聽得到。';
+  const played = await playError();
+  note.textContent = played
+    ? '已播放。若聽不到，請提高媒體音量，並檢查藍牙音訊輸出。'
+    : '音效未能播放，請檢查媒體音量與瀏覽器音訊權限，再點測試。';
 }
 
 /* 正確掃描：靜音 */
@@ -3495,6 +3516,11 @@ function escapeHtml(
 (function () {
   let hardwareBuffer = '';
   let hardwareTimer = null;
+  resetPhysicalScanner = () => {
+    hardwareBuffer = '';
+    clearTimeout(hardwareTimer);
+    hardwareTimer = null;
+  };
 
   const scanBox =
     document.getElementById('scanInput');
@@ -3538,7 +3564,7 @@ function escapeHtml(
     const value = hardwareBuffer;
     hardwareBuffer = '';
 
-    if (!value) return;
+    if (!value || warningOpen || otherDialogOpen()) return;
 
     if (scanBox) scanBox.value = '';
 
@@ -3566,6 +3592,10 @@ function escapeHtml(
   document.addEventListener(
     'keydown',
     function (event) {
+      if (warningOpen || busy || otherDialogOpen()) {
+        resetPhysicalScanner();
+        return;
+      }
       if (
         event.ctrlKey ||
         event.altKey ||
@@ -3617,3 +3647,4 @@ function escapeHtml(
 </body>
 
 </html>
+
