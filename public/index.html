@@ -21,7 +21,7 @@
 
 
   <title>樵玟出貨掃碼</title>
-  <!-- Vercel 正式版 2026-12-29：商品反查、警示鎖定、音效測試、大字。保留 /api/scan 及 warehouse-upgrade.js。 -->
+  <!-- 2026-12-29 v2：底部工具列、已完成託運單非阻斷提醒、歷史託運單查詢 -->
 
 
 
@@ -731,6 +731,18 @@
       .item-table th { font-size: 18px; }
       .mode-buttons .btn { font-size: 18px; }
     }
+
+    /* 兩列底部工具：主畫面僅保留出貨資訊。 */
+    .bottom-bar { padding-inline: 8px; }
+    .bottom-bar .mode-buttons { width: 100%; max-width: 900px; margin: 0 auto 5px; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+    .bottom-bar .mode-buttons .btn { min-height: 44px; padding: 8px 3px; font-size: clamp(14px,3.9vw,18px); line-height: 1.15; min-width: 0; }
+    .bottom-bar .sound-note { max-width: 900px; margin: 4px auto 6px; font-size: 14px; }
+    .bottom-bar button:disabled { opacity: .45; }
+    .source-date-line { font-size: 16px; margin-top: 7px; color: #55606c; overflow-wrap: anywhere; }
+    /* 已完成託運單只顯示浮動警示，不使用會鎖住掃描的 modal。 */
+    .completed-notice { position: fixed; top: max(8px,env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(calc(100% - 20px),900px); z-index: 120; padding: 14px 16px; border-radius: 13px; background: #a51e16; color: #fff; box-shadow: 0 7px 28px #0005; text-align: center; pointer-events: none; }
+    .completed-notice-title { font-size: clamp(23px,6vw,30px); font-weight: 900; }
+    .completed-notice-text { margin-top: 4px; font-size: clamp(16px,4.5vw,20px); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-line; }
   </style>
 
 </head>
@@ -742,14 +754,7 @@
 
 
 <div class="app">
-  <div class="card">
-    <div class="mode-buttons">
-      <button type="button" id="shippingModeBtn" class="btn task-mode active" aria-pressed="true" onclick="selectTaskMode('shipping')">出貨掃碼</button>
-      <button type="button" id="lookupModeBtn" class="btn task-mode" aria-pressed="false" onclick="selectTaskMode('lookup')">商品反查</button>
-    </div>
-    <button type="button" class="btn btn-blue sound-test" onclick="testErrorSound()">🔊 測試警示音</button>
-    <div id="soundNote" class="sound-note">請調高手機媒體音量，確認能聽到警示音。</div>
-  </div>
+
 
 
 
@@ -875,6 +880,12 @@
 
 
 <div class="bottom-bar">
+  <div class="mode-buttons">
+    <button type="button" id="shippingModeBtn" class="btn task-mode active" aria-pressed="true" onclick="selectTaskMode('shipping')">出貨掃描</button>
+    <button type="button" id="lookupModeBtn" class="btn task-mode" aria-pressed="false" onclick="selectTaskMode('lookup')">商品反查</button>
+    <button type="button" class="btn btn-blue sound-test" onclick="testErrorSound()">🔊 測試警示音</button>
+  </div>
+  <div id="soundNote" class="sound-note" hidden></div>
 
 
 
@@ -920,6 +931,11 @@
 
 
 
+
+<div id="completedNotice" class="completed-notice" role="status" aria-live="polite" hidden>
+  <div class="completed-notice-title">⚠ 此託運單已完成出貨</div>
+  <div id="completedNoticeText" class="completed-notice-text"></div>
+</div>
 
 <div id="warningOverlay" class="warning-overlay" hidden>
   <div role="alertdialog" aria-modal="true" aria-labelledby="warningTitle" aria-describedby="warningMessage" class="warning-dialog" id="warningDialog" tabindex="-1">
@@ -1019,6 +1035,9 @@ let pendingLearningBarcode = '';
 
 
 let batchCompleted = false;
+const sessionCompletedTrackings = new Map();
+let completedNoticeTimer = null;
+let soundNoteTimer = null;
 
 
 
@@ -1043,6 +1062,46 @@ function otherDialogOpen() {
     document.getElementById(id)?.style.display === 'flex');
 }
 
+function isTrackingCode(value) {
+  return /^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(String(value || ''));
+}
+
+function trackingKey(value) {
+  return normalizeBarcode(value).replace(/^'/, '').toUpperCase();
+}
+
+function hideCompletedNotice() {
+  clearTimeout(completedNoticeTimer);
+  completedNoticeTimer = null;
+  document.getElementById('completedNotice').hidden = true;
+}
+
+function showCompletedNotice(trackingNumber, detail = {}) {
+  // 不呼叫 showError()、不改 warningOpen、不攔截下一筆鍵盤掃碼。
+  const key = trackingKey(trackingNumber);
+  let message = key;
+  if (detail.completedAt && !Number.isNaN(new Date(detail.completedAt).getTime())) {
+    message += '\n完成時間：' + new Date(detail.completedAt).toLocaleString('zh-TW', {timeZone:'Asia/Taipei', hour12:false});
+  }
+  if (detail.operatorName) message += '｜' + detail.operatorName;
+  message += '\n已略過此單，可直接繼續掃描。';
+  document.getElementById('completedNoticeText').textContent = message;
+  document.getElementById('completedNotice').hidden = false;
+  clearTimeout(completedNoticeTimer);
+  completedNoticeTimer = setTimeout(hideCompletedNotice, 6000);
+  addHistory(key,'⚠ 已完成託運單，略過重複掃描','info');
+  void playError();
+  vibrateWarning();
+}
+
+function resumeShippingStatus() {
+  if (batchCompleted) {
+    setStatus('success','✅ 本批完成','請掃描下一張託運單');
+  } else {
+    setStatus('waiting','出貨掃描',scanPrompt());
+  }
+}
+
 function scanPrompt() {
   if (taskMode === 'lookup') return '請直接掃描商品條碼';
   if (learningMode) return '請確認新品條碼';
@@ -1057,6 +1116,7 @@ async function selectTaskMode(mode) {
     return;
   }
   clearScannerBuffers();
+  hideCompletedNotice();
   taskMode = mode;
   for (const [id,active] of [['shippingModeBtn',mode === 'shipping'],['lookupModeBtn',mode === 'lookup']]) {
     const btn = document.getElementById(id);
@@ -1181,78 +1241,84 @@ document.addEventListener('keydown', function(event) {
 
 
 function handleScan(rawValue, source = 'scanner') {
-
   const value = normalizeBarcode(rawValue);
-
   if (!value || busy || warningOpen || otherDialogOpen()) return;
-
+  hideCompletedNotice();
   if (taskMode === 'lookup') {
     void lookupProductBarcode(value);
     return;
   }
 
-  /* 託運單與商品分開驗證：託運單接受12碼數字、15碼數字、TW加13碼英數字；商品允許英數與連字號。 */
-  /* 不在此處全域限制純數字，避免攔截英數混合的商品條碼。 */
+  const tracking = isTrackingCode(value);
+  const key = trackingKey(value);
+  const activeBatch = currentOrders.length > 0 && !batchCompleted;
+
+  // 現有批次的正確已知商品仍優先，不把可能同格式的商品條碼誤當託運單。
+  if (tracking && (!activeBatch || !barcodeMap[value]) && sessionCompletedTrackings.has(key)) {
+    showCompletedNotice(key, sessionCompletedTrackings.get(key));
+    return;
+  }
 
   if (learningMode) {
-    handleLearningBarcode(value);
-    return;
-  }
-
-  /*
-    本批完成後，下一支掃描若是 12或15碼託運單，
-    直接開啟下一批；不能再把它當商品條碼判斷。
-  */
-  if (batchCompleted) {
-    if (/^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(value)) {
-      lookupTracking(value);
+    if (tracking && !barcodeMap[value]) {
+      void verifyPossibleCompletedTracking(value, () => handleLearningBarcode(value));
     } else {
-      showError(
-  '託運單號錯誤',
-  '實際收到：' + value +
-  '（共 ' + value.length + ' 碼）'
-);
-   }
-    return;
-  }
-
-  /* 未掃託運單時，接受12碼數字、15碼數字或TW加13碼英數字 */
-  if (currentOrders.length === 0) {
-
-    if (/^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(value)) {
-      lookupTracking(value);
-    } else {
-showError(
-  '託運單號錯誤',
-  '實際收到：' + value +
-  '（共 ' + value.length + ' 碼）'
-);
+      handleLearningBarcode(value);
     }
-
     return;
   }
 
-  /* 商品掃描允許數字、英文字母及常見的連字號；不接受其他誤觸鍵盤字元。 */
+  if (batchCompleted || currentOrders.length === 0) {
+    if (tracking) void lookupTracking(key);
+    else showError('託運單號錯誤','實際收到：' + value + '（共 ' + value.length + ' 碼）');
+    return;
+  }
+
   if (!/^[A-Za-z0-9-]+$/.test(value)) {
-    showError('商品條碼格式錯誤', '商品條碼僅接受英文字母、數字或連字號');
+    showError('商品條碼格式錯誤','商品條碼僅接受英文字母、數字或連字號');
     return;
   }
 
-  /* 已有託運單後，掃描商品：只要條碼已存在，絕對優先當作已建檔商品處理，不進入學習。 */
   if (barcodeMap[value]) {
     handleKnownProductScan(value);
     return;
   }
 
-  /* 只有「本批需要的商品名稱」在商品條碼對照中沒有任何有效條碼時，才進入學習。 */
-  const unknownName = getFirstUnknownRequiredItem();
-
-  if (unknownName) {
-    startLearning(unknownName, value);
+  // 進行中的批次也識別已完成的舊託運單；若不是完成單，維持原本學習／錯誤規則。
+  if (tracking) {
+    void verifyPossibleCompletedTracking(value, () => processUnknownProduct(value));
     return;
   }
+  processUnknownProduct(value);
+}
 
-  showError('無法辨識條碼', value);
+function processUnknownProduct(value) {
+  const unknownName = getFirstUnknownRequiredItem();
+  if (unknownName) startLearning(unknownName, value);
+  else showError('無法辨識條碼', value);
+}
+
+async function verifyPossibleCompletedTracking(value, onNotCompleted) {
+  if (busy || warningOpen) return;
+  const expectedOrders = currentOrders;
+  const expectedLearning = learningMode;
+  busy = true;
+  try {
+    const key = trackingKey(value);
+    const result = await apiCall('checkTrackingCompletion', {trackingNumber:key});
+    if (!result?.ok) throw new Error(result?.message || '無法確認託運單完成狀態');
+    if (result.completed) {
+      sessionCompletedTrackings.set(key, result);
+      showCompletedNotice(key, result);
+      return;
+    }
+    if (!warningOpen && currentOrders === expectedOrders && learningMode === expectedLearning && taskMode === 'shipping') onNotCompleted();
+  } catch(error) {
+    if (!warningOpen) showError('無法確認託運單完成狀態',error.message || String(error));
+  } finally {
+    busy = false;
+    clearScannerBuffers();
+  }
 }
 
 
@@ -1265,14 +1331,30 @@ showError(
 
 
 async function lookupTracking(trackingNumber) {
-  if (busy || warningOpen || !/^(?:\d{12}|\d{15}|TW[A-Z0-9]{13})$/i.test(trackingNumber)) return;
+  if (busy || warningOpen || !isTrackingCode(trackingNumber)) return;
+  const key = trackingKey(trackingNumber);
+  if (sessionCompletedTrackings.has(key)) {
+    showCompletedNotice(key, sessionCompletedTrackings.get(key));
+    return;
+  }
   busy = true;
-  setStatus('waiting','查詢託運單',trackingNumber);
+  setStatus('waiting','查詢託運單',key);
   try {
-    const result = await apiCall('lookupTrackingNumber', {trackingNumber});
+    const result = await apiCall('lookupTrackingNumber', {trackingNumber:key});
+    if (result?.completed === true) {
+      sessionCompletedTrackings.set(key, result);
+      resumeShippingStatus();
+      showCompletedNotice(key, result);
+      return;
+    }
     if (!result?.ok) {
-      showError('找不到託運單', result?.message || trackingNumber);
-      addHistory(trackingNumber, '❌ ' + (result?.message || '找不到託運單'), 'error');
+      showError(result?.completionCheckFailed ? '無法確認託運單完成狀態' : '找不到託運單', result?.message || key);
+      addHistory(key, '❌ ' + (result?.message || '找不到託運單'), 'error');
+      return;
+    }
+    // 新版後端一定先確認 Google Sheets 完成狀態，避免部署半套時誤重複出貨。
+    if (result.completionChecked !== true) {
+      showError('系統版本尚未更新','請先完成 Apps Script 與 Vercel 後端的更新，再重新掃描。');
       return;
     }
     const mapResult = await reloadBarcodeMap();
@@ -1353,6 +1435,8 @@ function addTrackingResult(
     trackingNumber:
 
       result.trackingNumber,
+
+    sourceDate: result.sourceDate || '', 
 
 
 
@@ -2313,7 +2397,7 @@ function completeBatchIfReady() {
 
   if (
 
-    !isBatchComplete()
+    batchCompleted || !isBatchComplete()
 
   ) {
 
@@ -2326,6 +2410,10 @@ function completeBatchIfReady() {
 
 
   batchCompleted = true;
+  const completedAt = new Date().toISOString();
+  for (const order of currentOrders) {
+    sessionCompletedTrackings.set(trackingKey(order.trackingNumber), {completedAt});
+  }
 
 
 
@@ -2767,8 +2855,14 @@ function renderOrders() {
     return;
   }
 
-  /* 託運單號已直接顯示在「託運單號」標題後方，不再重複列出。 */
+  const dates = [...new Set(currentOrders.map(order => order.sourceDate).filter(Boolean))];
   area.innerHTML = '';
+  if (dates.length) {
+    const line = document.createElement('div');
+    line.className = 'source-date-line';
+    line.textContent = '出貨日期：' + dates.join('、');
+    area.appendChild(line);
+  }
 }
 
 
@@ -3345,11 +3439,14 @@ async function testErrorSound() {
   unlockErrorAudio();
   const note = document.getElementById('soundNote');
   // 直接在使用者點擊的操作中播放，確保手機瀏覽器取得音效授權。
+  note.hidden = false;
+  clearTimeout(soundNoteTimer);
   note.textContent = '測試警示音中…請確認是否聽得到。';
   const played = await playError();
   note.textContent = played
     ? '已播放。若聽不到，請提高媒體音量，並檢查藍牙音訊輸出。'
     : '音效未能播放，請檢查媒體音量與瀏覽器音訊權限，再點測試。';
+  soundNoteTimer = setTimeout(() => { note.hidden = true; }, 10000);
 }
 
 /* 正確掃描：靜音 */
@@ -3647,4 +3744,5 @@ function escapeHtml(
 </body>
 
 </html>
+
 
