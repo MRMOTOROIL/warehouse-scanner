@@ -172,7 +172,28 @@ async function lookupTrackingFromSupabase(res, body) {
     });
   }
 
-  const today = getToday();
+  // 先向 Google Sheets 正式掃碼紀錄確認，不受出貨日期限制。
+  // 檢查失敗時不放行，避免將「無法確認」當成尚未出貨。
+  let completion;
+  try {
+    completion = await callAppsScript({action:'checkTrackingCompletion', trackingNumber});
+    if (!completion?.ok || typeof completion.completed !== 'boolean') {
+      throw new Error(completion?.message || '完成紀錄查詢沒有有效回應');
+    }
+  } catch(error) {
+    return res.status(200).json({
+      ok:false, completionCheckFailed:true,
+      message:'無法確認是否已完成出貨：' + (error.message || String(error))
+    });
+  }
+  if (completion.completed) {
+    return res.status(200).json({
+      ok:false, completed:true, trackingNumber,
+      completedAt: completion.completedAt || null,
+      operatorName: completion.operatorName || '',
+      message:'此託運單已完成出貨'
+    });
+  }
 
   // 同時相容有、沒有前置單引號的資料
   // 使用單次 Supabase 查詢
@@ -192,9 +213,8 @@ async function lookupTrackingFromSupabase(res, body) {
       'source,source_date,source_row,' +
       'tracking_number,raw_product_text,' +
       'product_code,shipping_name,required_qty',
-    source_date: 'eq.' + today,
     tracking_number: inValue,
-    order: 'source_row.asc',
+    order: 'source_date.desc,source_row.asc',
     limit: '1000'
   });
 
@@ -218,26 +238,36 @@ async function lookupTrackingFromSupabase(res, body) {
     });
   }
 
-  const rows = await response.json();
+  let rows = await response.json();
+  if (!Array.isArray(rows)) throw new Error('出貨資料格式不正確');
+  if (rows.length >= 1000) {
+    return res.status(200).json({ok:false,message:'相符出貨明細過多，請管理人員核對資料'});
+  }
 
+  // 尚未同步到 Supabase 的歷史託運單，才回到 Google Sheets 精準查詢。
+  if (!rows.length) {
+    let historical;
+    try {
+      historical = await callAppsScript({action:'lookupHistoricalWarehouseTracking', trackingNumber});
+      if (!historical?.ok || !Array.isArray(historical.rows)) throw new Error(historical?.message || '歷史來源資料格式不正確');
+    } catch(error) {
+      return res.status(200).json({ok:false,message:'歷史託運單查詢失敗：' + (error.message || String(error))});
+    }
+    rows = historical.rows;
+  }
   if (!rows.length) {
     return res.status(200).json({
       ok: false,
-      message: '今天找不到這張託運單，請先更新今日託運單',
+      message: '今日及歷史出貨資料均找不到這張託運單，請確認原始出貨資料是否仍存在',
       lookupMs: Date.now() - startedAt
     });
   }
 
-  const sources = [
-    ...new Set(rows.map(row => row.source))
-  ];
-
-  if (sources.length !== 1) {
-    return res.status(200).json({
-      ok: false,
-      message: '相同託運單存在不同出貨來源，請檢查資料'
-    });
-  }
+  // 託運單跨日重複匯入時不可將不同日期的商品量相加。
+  const chosen = chooseWarehouseSourceRows(rows);
+  if (!chosen.ok) return res.status(200).json(chosen);
+  rows = chosen.rows;
+  const sources = [chosen.source];
 
   let rawProductText = '';
   let items = [];
@@ -322,9 +352,53 @@ async function lookupTrackingFromSupabase(res, body) {
     items,
     ignoredItems: [],
     source: sources[0],
+    sourceDate: chosen.sourceDate,
+    completionChecked: true,
     row: rows[0].source_row,
     lookupMs: Date.now() - startedAt
   });
+}
+
+// 每個來源／日期是一份獨立出貨資料。只有各份商品內容完全相同才自動取最近日期；
+ // 同單號商品有差異時，要求人工核對，而非重複加總或任意取一份。
+function chooseWarehouseSourceRows(rows) {
+  const groups = new Map();
+  const sources = new Set();
+  for (const row of rows) {
+    const source = String(row.source || '');
+    const date = String(row.source_date || '');
+    if (!['qiaowen','shopee'].includes(source) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return {ok:false,message:'出貨來源或日期無效，請核對原始資料'};
+    }
+    sources.add(source);
+    const key = source + ':' + date;
+    if (!groups.has(key)) groups.set(key,{source,sourceDate:date,rows:[]});
+    groups.get(key).rows.push(row);
+  }
+  if (sources.size !== 1) return {ok:false,message:'相同託運單存在不同出貨來源，請檢查資料'};
+
+  function signature(group) {
+    if (group.source === 'qiaowen') {
+      const texts = [...new Set(group.rows.map(row => String(row.raw_product_text || '').trim()).filter(Boolean))].sort();
+      return JSON.stringify(['qiaowen',texts]);
+    }
+    const quantities = new Map();
+    for (const row of group.rows) {
+      const name = String(row.shipping_name || '').trim();
+      const qty = Number(row.required_qty);
+      if (!name || !Number.isInteger(qty) || qty <= 0) return null;
+      quantities.set(name,(quantities.get(name) || 0) + qty);
+    }
+    return JSON.stringify(['shopee',[...quantities].sort((a,b) => a[0].localeCompare(b[0]))]);
+  }
+
+  const ordered = [...groups.values()].sort((a,b) => b.sourceDate.localeCompare(a.sourceDate));
+  const signatures = ordered.map(signature);
+  if (signatures.some(value => value === null)) return {ok:false,message:'蝦皮出貨明細商品或數量無效，請核對原始資料'};
+  if (new Set(signatures).size > 1) {
+    return {ok:false,message:'相同託運單跨日商品內容不同（' + ordered.map(x => x.sourceDate).join('、') + '），請核對後再掃描'};
+  }
+  return {ok:true,...ordered[0]};
 }
 
 // ==========================================
@@ -607,3 +681,4 @@ async function syncTodayData(res) {
     }
   });
 }
+
